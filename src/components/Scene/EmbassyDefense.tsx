@@ -2,7 +2,8 @@ import {eclipseReflectionGLSL} from './hordeEclipse';
 import { reflectWeapons } from './weaponWater';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useLoader } from '@react-three/fiber';
-import { FACADE_LAMPS, addFacadeHardware } from './embassyFacadeLamps';
+import { FACADE_LAMPS, RECORDS_WINDOW, addFacadeHardware } from './embassyFacadeLamps';
+import { ANNEX_DOORS } from './annexDoors';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { EMBASSY_ARCHIVE_SLOTS, type EmbassyArchive } from '../../lib/embassyDefense';
@@ -15,11 +16,11 @@ import {createEmbassyServiceTrack} from './embassyServiceTrack';
 import {createArchiveDoorHeader, createArchiveAlarmPaddle, createPreparedArchiveAlarmDriver} from './archiveDoorSigns';
 import {createPerforatedGallery} from './embassyPerforatedScreen';
 import {createBurnOcclusion} from './burnOcclusion';
-import {CHANCERY_NEON,createEmbassyNeon} from './embassyNeon';
+import {CHANCERY_NEON,createEmbassyNeon,createNeonReflectionMask} from './embassyNeon';
 import {cipherGLSL,surfaceCipherAtlas} from './surfaceCipher';
-import {WET_CREST_GLSL} from './wetCourtFracture';
+import {WET_SURFACE_GLSL} from './wetCourtFracture';
 import {drawRuinedAnnex,createAnnexBreakage} from './ruinedAnnex';
-import {createAnnexFirelight} from './annexFirelight';
+import {createAnnexFirelight, LOWER_BURN} from './annexFirelight';
 import {createEmbassyColors} from './embassyColors';
 import {createStreetlamp,STREET_BULB} from './embassyStreetlamp';
 
@@ -32,8 +33,11 @@ const neonHalfWidth=(CHANCERY_NEON.width*.5).toFixed(3);
 // chancery from the jungle huts; all static masonry is merged, not one draw/pier.
 export function createEmbassyBuildingGeometry(main: boolean, ruined = false, archiveId?:typeof EMBASSY_ARCHIVE_SLOTS[number]['id']) {
   const pieces: THREE.BufferGeometry[] = [];
-  const add = (x:number,y:number,z:number,w:number,h:number,d:number,color:string,rz=0,faces?:readonly number[]) => {
-    const geometry = new THREE.BoxGeometry(w,h,d,1,1,1).rotateZ(rz).translate(x,y,z);
+  const add = (x:number,y:number,z:number,w:number,h:number,d:number,color:string,rz=0,faces?:readonly number[],ry=0) => {
+    const geometry = new THREE.BoxGeometry(w,h,d,1,1,1);
+    if(rz)geometry.rotateZ(rz);
+    if(ry)geometry.rotateY(ry);
+    geometry.translate(x,y,z);
     if(faces){
       const index=geometry.getIndex()!;
       geometry.setIndex(faces.flatMap(face=>Array.from(index.array.slice(face*6,face*6+6))));
@@ -222,9 +226,16 @@ const lampPosition=(lamp:{x:number;y:number;z:number})=>
   `vec3(${lamp.x.toFixed(3)},${lamp.y.toFixed(3)},${lamp.z.toFixed(3)})`;
 
 const streetSource=lampPosition(STREET_BULB);
-const dispatchSlot=EMBASSY_ARCHIVE_SLOTS.find(slot=>slot.id==='dispatch')!;
-const dispatchSource=lampPosition(new THREE.Vector3(FACADE_LAMPS.dispatch.x,FACADE_LAMPS.dispatch.y,FACADE_LAMPS.dispatch.z)
-  .add(new THREE.Vector3(...dispatchSlot.position)));
+function annexSource(id:'records'|'dispatch', local:{x:number;y:number;z:number}){
+  const slot=EMBASSY_ARCHIVE_SLOTS.find(slot=>slot.id===id)!;
+  return lampPosition(new THREE.Vector3(...slot.position).add(new THREE.Vector3(local.x,local.y,local.z)));
+}
+const recordsSource=annexSource('records',FACADE_LAMPS.records);
+const dispatchSource=annexSource('dispatch',FACADE_LAMPS.dispatch);
+const recordsWindow=annexSource('records',RECORDS_WINDOW);
+// Dispatch's room geometry is mirrored in X. Sample the flame above its fuel.
+const [fuelX,fuelY,fuelZ]=LOWER_BURN.dispatch;
+const dispatchFlame=annexSource('dispatch',{x:-fuelX,y:fuelY+.55,z:fuelZ});
 
 function paintConcrete(shader:ArchiveShader,burn?:THREE.Texture,plaster?:THREE.Texture,facade=false,streetPower?:{value:number}){
   const varying='varying vec3 vArchivePosition,vCompound,vArchiveNormal; varying float vOldGlass,vStreetWing;\n';
@@ -288,6 +299,25 @@ function paintConcrete(shader:ArchiveShader,burn?:THREE.Texture,plaster?:THREE.T
     float receiver=.16+2.2*min(.55,diffuseColor.g);
     vec3 practical=vStreetWing>.5?vec3(.33,.81,.85):vec3(1.30,.53,.12);
     totalEmissiveRadiance+=lampWash*receiver*(.82+.17*scab)*practical;
+    if(abs(vStreetWing)>.5){
+      vec3 source=vStreetWing<0.? ${recordsWindow} : ${dispatchFlame};
+      vec3 offset=source-vCompound;
+      float ledge=max(0.,vArchiveNormal.y)*smoothstep(.95,1.9,vArchivePosition.z);
+      float spill=ledge*smoothstep(-.1,.45,offset.y)/(1.+2.*dot(offset,offset));
+      totalEmissiveRadiance+=spill*receiver*vec3(.86,.34,.085);
+      // Shelter keeps the door dark under the canopy. The front and latch
+      // edge still catch sky from the street and light from the next bay.
+      bool records=vStreetWing<0.;
+      float doorPlane=records ? ${ANNEX_DOORS.records.z.toFixed(3)} :
+        ${ANNEX_DOORS.dispatch.z.toFixed(3)}-(vArchivePosition.x-(${ANNEX_DOORS.dispatch.x.toFixed(3)}))*${Math.tan(ANNEX_DOORS.dispatch.angle).toFixed(3)};
+      float leaf=(1.-smoothstep(.09,.15,abs(vArchivePosition.z-doorPlane)))
+        *(1.-smoothstep(.64,.77,abs(vArchivePosition.x)))*smoothstep(.50,.56,vArchivePosition.y)
+        *(1.-smoothstep(2.23,2.30,vArchivePosition.y))*max(0.,vArchiveNormal.z);
+      float edgeLight=smoothstep(-.42,.74,vArchivePosition.x)*(1.-smoothstep(.70,2.12,vArchivePosition.y));
+      vec3 sky=records?vec3(.12,.085,.056):vec3(.093,.16,.19);
+      vec3 bounce=records?vec3(.085,.041,.012):vec3(.26,.081,.016);
+      totalEmissiveRadiance+=leaf*(sky+bounce*edgeLight)*(.19+1.45*diffuseColor.g)*(.91+.07*scab);
+    }
     // Cold skylight picks out exposed concrete lips above the dark rooms.
     float lip=max(0.,vArchiveNormal.y)*smoothstep(2.1,5.8,vArchivePosition.y);
     totalEmissiveRadiance+=lip*diffuseColor.g*vec3(.06,.135,.20);
@@ -365,40 +395,31 @@ ARCHIVE_SIGNAL.onBeforeCompile=shader=>{
 };
 const TRACK_SOIL=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,transparent:true,depthWrite:false});
 
-// Thin monsoon water mirrors the doorway in broken bands, not a pasted-on
-// orange cone. Paint in the already-rendered pavement pass. Camera parallax
-// slews the reflection toward the viewer; slab geometry still occludes it.
+// The wet pavement spreads reflected light around each source. The view ray
+// locates its bright center and the slab depressions shape the outer falloff.
 function createWetCourt(burn:THREE.Texture,aggregate?:THREE.Texture,streetPower={value:1}){
-  const online={value:1},dispatchOnline={value:1},stormAge={value:0};
+  const neonMask=createNeonReflectionMask();
+  const online={value:1},recordsOnline={value:1},dispatchOnline={value:1},stormAge={value:0};
   const material=new THREE.MeshLambertMaterial({vertexColors:true});
   material.onBeforeCompile=shader=>{
+    shader.uniforms.uNeonMask={value:neonMask};
     shader.uniforms.uLitLobby=online;
     shader.uniforms.uCourtTime=stormAge;
     shader.uniforms.uStreetPower=streetPower;
+    shader.uniforms.uRecordsPower=recordsOnline;
     shader.uniforms.uDispatchPower=dispatchOnline;
     shader.uniforms.uBurnMask={value:burn};
     if(aggregate)shader.uniforms.uAggregate={value:aggregate};
     shader.vertexShader='varying vec3 vWetCourt;\n'+shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\n vWetCourt=position;');
-    shader.fragmentShader=(aggregate?'uniform sampler2D uAggregate;\n':'')+WET_CREST_GLSL+eclipseReflectionGLSL+'varying vec3 vWetCourt; uniform float uLitLobby,uCourtTime,uStreetPower,uDispatchPower; uniform sampler2D uBurnMask;\n'+shader.fragmentShader.replace('#include <emissivemap_fragment>',`
+    shader.fragmentShader=(aggregate?'uniform sampler2D uAggregate;\n':'')+WET_SURFACE_GLSL+eclipseReflectionGLSL+'varying vec3 vWetCourt; uniform float uLitLobby,uCourtTime,uStreetPower,uRecordsPower,uDispatchPower; uniform sampler2D uBurnMask,uNeonMask;\n'+shader.fragmentShader.replace('#include <emissivemap_fragment>',`
       #include <emissivemap_fragment>
       vec2 p=floor(vWetCourt.xz*vec2(16.,19.))/vec2(16.,19.);
       vec2 tiles=(vWetCourt.xz-vec2(-14.5,-30.))/vec2(29./9.,17./6.);
-      vec2 tile=floor(tiles), local=fract(tiles),gap=min(local,1.-local)*vec2(29./9.,17./6.);
+      vec2 local=fract(tiles),gap=min(local,1.-local)*vec2(29./9.,17./6.);
       float joint=smoothstep(.031,.095,min(gap.x,gap.y));
-      vec2 seed=fract(vec2(dot(tile,vec2(.382,.691)),dot(tile,vec2(.754,.427)))+vec2(.17,.39));
       float beds=sin(p.y*1.21+p.x*.63)+.53*sin(p.y*2.19-p.x*1.36)+.24*cos(p.x*2.29+p.y*.76);
       float small=sin(dot(p,vec2(7.1,2.9))+.7*sin(p.y*4.3))*.56+.44*sin(p.y*5.8-p.x*3.3);
-      // A thin waterline intersects the crown and the slumped corner of each
-      // slab. A second depression follows its draining edge. Dry humps cut
-      // silhouettes out of a puddle; low seams join across adjacent slabs.
-      vec2 sink=vec2(.17+.68*seed.x,.20+.63*seed.y), off=local-sink;
-      float bowl=dot(off,off*vec2(1.43,.88))+.043*beds+.021*small;
-      float depression=.144+.058*(seed.y-.45)-bowl;
-      float gutter=(.074-min(gap.x,gap.y))*.72-.025+.031*beds;
-      // Connected alluvial trough from the doorway to the drain, not a
-      // repeated island in the centre of every concrete tile. Crowned
-      // outer slabs keep their separate low corners and dry high spots.
       float reach=smoothstep(-24.1,-22.1,p.y)*(1.-smoothstep(-15.15,-12.7,p.y));
       float path=.22*sin(p.y*.73)+.44*cos(p.y*.46+.37);
       float breadth=1.32+.065*clamp(p.y+23.,0.,10.)+.21*beds;
@@ -415,17 +436,22 @@ function createWetCourt(burn:THREE.Texture,aggregate?:THREE.Texture,streetPower=
       float runX=mix(-7.32,-1.37,runZ)+.32*sin(p.y*1.12);
       float runLane=(1.-smoothstep(.34,1.75,abs(p.x-runX)/(.66+.62*runZ)))
         *smoothstep(-23.4,-21.8,p.y);
-      float level=max(depression,gutter)+channel*(.25+.035*small)+.32*max(basin,runLane);
-      float soaked=smoothstep(-.026,.040,level);
-      float puddle=soaked*smoothstep(-.041,.069,level);
+      // Rain leaves a continuous film across slab boundaries. Deeper pools
+      // strengthen the reflection without cutting a dry hole in its center.
+      float grain=wetSurfaceGrain(vWetCourt.xz);
+      float pooling=max(channel,max(basin,runLane));
+      float soaked=.77+.23*pooling;
+      float puddle=mix(.65+.12*grain,1.,pooling);
       float glint=smoothstep(.13,.88,small)*soaked;
       // Project the reflected view ray onto the planes of the actual lobby,
       // higher work room and fire. From a high camera they move towards their
       // sources; from the side the jambs cross the water in correct parallax.
       vec3 incident=normalize(vWetCourt-cameraPosition);
-      vec3 mirror=reflect(incident,normalize(vec3(.029*small+.018*beds,1.,.018*small-.022*beds)));
+
       float f=pow(1.-max(0.,-incident.y),2.);
-      float sheet=puddle*(.24+.76*f);
+      // Runoff thins at the street edge. Let the concrete show through there.
+      float rim=smoothstep(0.,1.65,min(14.5-abs(p.x),-13.-p.y));
+      float sheet=puddle*(.18+.54*f)*rim;
       vec3 image=vec3(.020,.031,.045)*(1.+glint*.35);
       // Incoming drops bruise the reflected image. Rings are centimetric
       // and die toward the horizon rather than glittering as subpixels.
@@ -437,7 +463,32 @@ function createWetCourt(burn:THREE.Texture,aggregate?:THREE.Texture,streetPower=
       float ring=(1.-smoothstep(.024,.090,abs(dist-.37*phase)))*
         smoothstep(.035,.14,phase)*(1.-smoothstep(.53,.96,phase))*
         (1.-smoothstep(.085,.27,length(fwidth(dropGrid))))*soaked;
-      float glancing=waterCrest(vWetCourt.xz+.032*vec2(ring,-ring),8.8);
+      // Expanding drops bend the reflected source in opposite directions on
+      // either side of each crest. The derivative mask retires subpixel rings.
+      vec2 rippleTilt=offset/max(dist,.001)*ring*clamp((dist-.37*phase)*31.,-1.,1.);
+      vec2 tiltXZ=vec2(.010*beds+.009*small,-.011*beds+.007*small)+.048*rippleTilt;
+      vec3 mirror=reflect(incident,normalize(vec3(tiltXZ.x,1.,tiltXZ.y)));
+      // A wet film carries a dim pool beneath each opening, with a brighter
+      // reflected core that slides across it as the tank changes direction.
+      if(abs(p.x)>5.){
+        bool records=p.x<0.;
+        vec3 opening=records ? ${recordsWindow} : ${dispatchFlame};
+        vec2 apron=p-opening.xz;
+        float front=smoothstep(.1,.85,apron.y);
+        vec2 spread=apron/vec2(2.15,4.2);
+        float pool=exp(-dot(spread,spread));
+        float core=0.;
+        if(mirror.z<-.04 && apron.y>0.){
+          vec2 hit=vWetCourt.xy+mirror.xy*((opening.z-vWetCourt.z)/mirror.z)-opening.xy;
+          float halfWidth=records ? ${(RECORDS_WINDOW.width*.5).toFixed(3)} : .35;
+          vec2 blur=vec2(max(abs(hit.x)-halfWidth,0.)/.81,hit.y/(records?.82:1.02));
+          core=exp(-dot(blur,blur));
+        }
+        float power=records ? uRecordsPower : 1.+.055*sin(uCourtTime*6.7);
+        vec3 tint=records ? vec3(1.55,.76,.28) : vec3(2.2,.62,.12);
+        image+=power*front*(.43*pool+.99*core)*tint*mix(.82,1.,joint)
+          *smoothstep(5.,7.,abs(p.x));
+      }
       vec2 burnUV=(p-vec2(1.,-24.))/vec2(7.8,6.7);
       float emberVis=(all(greaterThan(burnUV,vec2(0.)))&&all(lessThan(burnUV,vec2(1.))))?texture2D(uBurnMask,burnUV).r:1.;
       if(mirror.z<-.04){
@@ -454,67 +505,70 @@ function createWetCourt(burn:THREE.Texture,aggregate?:THREE.Texture,streetPower=
         float cool=(1.-smoothstep(.62,.89,abs(room.x+3.05)))*(1.-smoothstep(.24,.48,abs(room.y-4.26)))*spine;
         vec2 fireUV=(ember-vec2(3.83,.70))/vec2(.91,.78);
         float fire=1.-smoothstep(.31,1.25,dot(fireUV,fireUV)+.12*beds);
-        // Reflect the actual lowered entrance sign, across interrupted,
-        // grazing ribbons of water rather than a full-width orange decal.
+        // A rough reflection retains a soft core under the length of the sign.
         vec3 signSource=${neonCenter};
         vec2 signHit=xy+mirror.xy*((signSource.z-p.y)/mirror.z)-signSource.xy;
-        float metalSign=(1.-smoothstep(${neonHalfWidth}-.36,${neonHalfWidth}-.17,abs(signHit.x)))
-          *(1.-smoothstep(.24,.35,abs(signHit.y)))
-          *smoothstep(.16,.50,abs(fract(signHit.x*1.3+.25)-.5))
-          *smoothstep(-.45,.6,small);
-        // Rain-scalloped facets widen the narrow true mirror image.
+        vec2 beyond=vec2(max(0.,abs(signHit.x)-${neonHalfWidth}+.25),signHit.y);
+        vec2 blur=beyond/vec2(.87,.62);
+        float signCore=exp(-dot(blur,blur));
         float hitX=clamp(signHit.x,-${neonHalfWidth}+.16,${neonHalfWidth}-.16);
         vec3 lampRay=normalize(signSource+vec3(hitX,0.,0.)-vWetCourt);
         vec3 halfway=normalize(lampRay-incident);
         vec2 slope=halfway.xz/max(.05,halfway.y);
-        vec2 mismatch=(slope-vec2(.037*small+.018*beds,.048*small-.055*beds))/vec2(.12,.295);
-        float lobe=exp(-dot(mismatch,mismatch)*1.30);
-        float ends=1.-smoothstep(${neonHalfWidth}-.32,${neonHalfWidth}+1.84,abs(signHit.x));
-        float streak=waterCrest(vWetCourt.xz,3.7)*(.48+.52*smoothstep(-.6,.69,small));
-        float slots=.63+.37*smoothstep(.12,.48,abs(fract(hitX*1.31+.25)-.5));
-        float reflected=(metalSign*1.24+lobe*ends*streak*slots*1.72)*joint;
+        vec2 mismatch=(slope-vec2(.012*beds,.018*beds))/vec2(.15,.32);
+        float lobe=exp(-dot(mismatch,mismatch));
+        float ends=1.-smoothstep(${neonHalfWidth}-.2,${neonHalfWidth}+2.2,abs(signHit.x));
+        vec2 signUV=signHit/vec2(${CHANCERY_NEON.width.toFixed(3)},${CHANCERY_NEON.height.toFixed(3)})+.5;
+        float glass=texture2D(uNeonMask,signUV).r*signCore;
+        float reflected=(.31*signCore+.68*lobe*ends+.88*glass)*mix(.76,1.,joint);
         image+=uLitLobby*front*reflected*vec3(1.79,.282,.053);
         image+=uLitLobby*front*(door*vec3(.92,.46,.14)+office*vec3(.87,.31,.065)+cool*vec3(.18,.36,.44))
           +step(-22.49,p.y)*fire*emberVis*vec3(1.4,.47,.077);
-        // Broad, low-frequency entrance reflection remains between narrow
-        // broken highlights. It tracks the viewpoint and disappears with the
-        // archive's practical lights. Concrete joints interrupt its runout.
+        // The entrance casts a broader amber return that follows the viewer.
         float toStreet=clamp((p.y+22.4)/9.4,0.,1.);
         float slip=cameraPosition.x*toStreet*.28 + .16*sin(p.y*.85);
         float lane=exp(-pow(abs(p.x-slip)/(.73+.64*toStreet),1.5));
-        float part=.22+.24*smoothstep(-.67,.81,beds)+glancing*(.81+.29*glint)+ring*.48;
+        float part=.47+.14*grain+.055*ring;
         image+=uLitLobby*channel*lane*part*(.75+.25*joint)*vec3(1.28,.30,.083);
       }
-      if(max(basin,runLane)>.001){
-        // Rough water returns light from the real glass toward the camera.
-        // A tighter cross-slope breaks each long streak into ripple crests.
-        vec3 source=p.x<0.?${streetSource}:${dispatchSource};
-        float power=p.x<0.?uStreetPower:uDispatchPower;
+      // Each lamp falls off around its own hollow. Their soft edges can overlap
+      // across the center of the apron as the viewer changes direction.
+      for(int lamp=0;lamp<3;lamp++){
+        bool westLamp=lamp==0;
+        bool recordsLamp=lamp==2;
+        vec3 source=westLamp ? ${streetSource} : (recordsLamp ? ${recordsSource} : ${dispatchSource});
+        vec2 nearLamp=(p-source.xz)/vec2(2.45,4.85);
+        float footprint=exp(-dot(nearLamp,nearLamp))*smoothstep(-.15,.6,p.y-source.z);
+        float pool=westLamp ? max(exp(-dot(wBasin,wBasin)*.68),runLane)
+                            : (recordsLamp ? footprint : max(footprint,exp(-dot(eBasin,eBasin)*.68)));
+        float power=westLamp ? uStreetPower : (recordsLamp ? uRecordsPower : uDispatchPower);
         vec3 toward=source-vWetCourt;
         vec3 halfRay=normalize(normalize(toward)-incident);
-        vec2 axis=normalize(toward.xz),side=vec2(axis.y,-axis.x);
-        vec2 tilt=halfRay.xz/max(.06,halfRay.y);
-        float along=dot(tilt,axis)-.052*beds;
-        float across=dot(tilt,side)-.036*small;
-        float lobe=exp(-across*across*(p.x<0.?15.:41.)-along*along*2.85);
-        float crest=waterCrest(vWetCourt.xz+vec2(.029*sin(uCourtTime*1.4+p.y),.032*ring),5.4);
-        float broken=.18+.80*crest+.39*glint+.25*ring;
-        image+=max(basin,runLane)*(vec3(.018,.041,.057)+power*lobe*broken*vec3(.72,2.0,2.4))*(.50+.50*joint);
+        vec2 axis=toward.xz/max(.001,length(toward.xz)),side=vec2(axis.y,-axis.x);
+        vec2 tilt=halfRay.xz/max(.06,halfRay.y)-tiltXZ;
+        float along=dot(tilt,axis),across=dot(tilt,side);
+        float lobe=exp(-across*across*(westLamp?15.:41.)-along*along*2.85);
+        float glintLobe=exp(-across*across*170.-along*along*19.);
+        float finish=.42+.15*grain+.33*glintLobe+.12*ring;
+        vec3 tint=recordsLamp ? vec3(2.0,.98,.33) : vec3(.72,2.0,2.4);
+        image+=pool*((recordsLamp?vec3(0.):vec3(.018,.041,.057))+power*lobe*finish*tint)*mix(.82,1.,joint);
       }
-      image+=uStreetPower*runLane*(.18+1.38*glancing+.51*glint+.32*ring)
-        *vec3(.28,.99,1.34)*(.32+.68*joint);
-      image+=ring*vec3(.051,.083,.113);
+      float runSpread=(p.x-runX)/(.78+.58*runZ);
+      image+=uStreetPower*runLane*exp(-runSpread*runSpread)*(.40+.09*grain)
+        *vec3(.28,.99,1.34)*mix(.80,1.,joint);
+      image+=ring*vec3(.025,.037,.050);
       float lampReturn=max(image.r,max(image.g,image.b));
-      image+=wetEclipse(mirror,glancing)*(1.-smoothstep(.16,.65,lampReturn));
-      totalEmissiveRadiance+=image*sheet;
+      image+=wetEclipse(mirror,.40+.13*grain)*(1.-smoothstep(.16,.65,lampReturn));
       ${aggregate?`vec3 gravel=texture2D(uAggregate,vWetCourt.xz*.42+vec2(.13,.32)).rgb;
       float grit=dot(gravel,vec3(.28,.55,.17));
+      sheet*=.71+.24*smoothstep(.025,.24,grit);
       diffuseColor.rgb*=mix(.52+grit*3.55, .86+grit*.81,soaked);
-      // A street-side, shallow wet sheen picks up broken warm bands from the portico.
+      // The portico adds a broad amber sheen on the street side.
       // The source is local to the lit doorway and is interrupted by dry gravel.
       float apron=exp(-abs(p.x)*.73)*smoothstep(-25.,-22.,p.y)*(1.-smoothstep(-15.,-8.,p.y));
-      float cr=waterCrest(vWetCourt.xz+.34*gravel.rg,4.2);
-      totalEmissiveRadiance+=uLitLobby*apron*soaked*cr*(.12+.88*joint)*vec3(1.04,.288,.068);`:''}
+      float sheen=.24+.065*grain;
+      image+=uLitLobby*apron*sheen*mix(.80,1.,joint)*vec3(1.04,.288,.068);`:''}
+      totalEmissiveRadiance+=image*sheet;
       diffuseColor.rgb*=mix(.75,1.,joint)*mix(1.,.50,puddle);
       // Only the eastern slump accumulates coal wash, fallen concrete dust
       // and runoff in two low hollows. Dust tapers away from the breach; no
@@ -535,9 +589,10 @@ function createWetCourt(burn:THREE.Texture,aggregate?:THREE.Texture,streetPower=
       }
     `);
   };
-  material.customProgramCacheKey=()=>'ghost-signal-optical-apron-storm-10';
+  material.customProgramCacheKey=()=>'ghost-signal-optical-apron-storm-13';
   reflectWeapons(material,'vWetCourt','puddle*(.42+.58*joint)');
-  return {material,online,dispatchOnline,stormAge};
+  material.addEventListener('dispose',()=>neonMask.dispose());
+  return {material,online,recordsOnline,dispatchOnline,stormAge};
 }
 
 // Clip only the part of the building between the chase lens and the tank.
@@ -633,7 +688,7 @@ export function EmbassyDefense({archives}: {archives:readonly EmbassyArchive[]})
   useEffect(()=>()=>streetLamp.dispose(),[streetLamp]);
   const facade=useMemo(()=>{
     const m=MASONRY.clone();m.onBeforeCompile=s=>paintConcrete(s,burn,plaster,true,streetLamp.power);
-    m.customProgramCacheKey=()=>'embassy-lit-facade-v2';
+    m.customProgramCacheKey=()=>'embassy-lit-facade-v4';
     applyBuildingCutaway(m, sight); return m;
   },[burn,plaster,streetLamp,sight]);
   useEffect(()=>()=>facade.dispose(),[facade]);
@@ -650,6 +705,8 @@ export function EmbassyDefense({archives}: {archives:readonly EmbassyArchive[]})
   useEffect(()=>()=>{masonry.dispose();burn.dispose();},[burn,masonry]);
   const chanceryOnline=archives.some(a=>a.id==='chancery'&&a.health>0);
   useEffect(()=>{wetCourt.online.value=chanceryOnline?1:0;},[chanceryOnline,wetCourt]);
+  const recordsOnline=archives.some(a=>a.id==='records'&&a.health>0);
+  useEffect(()=>{wetCourt.recordsOnline.value=recordsOnline?1:0;},[recordsOnline,wetCourt]);
   const dispatchOnline=archives.some(a=>a.id==='dispatch'&&a.health>0);
   useEffect(()=>{wetCourt.dispatchOnline.value=dispatchOnline?1:0;},[dispatchOnline,wetCourt]);
   useEffect(()=>()=>wetCourt.material.dispose(),[wetCourt]);

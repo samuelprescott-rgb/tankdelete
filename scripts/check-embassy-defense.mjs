@@ -190,12 +190,12 @@ await checkEmbassyStaging({load,lib,archives,buildings,GHOST_EMBASSY_START,GHOST
   testPaintConcrete(emit,mask);court.material.onBeforeCompile(floor,{});
   assert.ok(emit.fragmentShader.includes(sourceGLSL+'-vCompound')&&emit.fragmentShader.includes('vArchiveNormal.z'));
   assert.ok(floor.fragmentShader.includes('vec3 signSource='+sourceGLSL)&&floor.fragmentShader.includes('normalize(lampRay-incident)'));
-  const {WET_CREST_GLSL}=await load('../src/components/Scene/wetCourtFracture.ts');
-  assert.ok(floor.fragmentShader.includes(WET_CREST_GLSL)&&floor.fragmentShader.includes('waterCrest(vWetCourt.xz,3.7)'));
+  const {WET_SURFACE_GLSL}=await load('../src/components/Scene/wetCourtFracture.ts');
+  assert.ok(floor.fragmentShader.includes(WET_SURFACE_GLSL)&&floor.fragmentShader.includes('float signCore=exp(-dot(blur,blur))'));
   const rainSource=await readFile(new URL('../src/components/Scene/GhostHordeRain.tsx',import.meta.url),'utf8');
-  assert.ok(rainSource.includes('waterCrest(world,key.x+13.)')&&!rainSource.includes('hash(vec2(floor(px.y*15.)'),
-    'water overlay cannot restore full-width constant strokes on top of fractured reflections');
-  assert.ok(floor.fragmentShader.includes(')*joint;')&&floor.fragmentShader.includes('totalEmissiveRadiance+=image*sheet'));
+  assert.ok(rainSource.includes('exp(-dot(offset,offset)*1.5)') && !rainSource.includes('waterCrest('),
+    'The rain overlay shares the soft reflection falloff');
+  assert.ok(floor.fragmentShader.includes('mix(.76,1.,joint)')&&floor.fragmentShader.includes('totalEmissiveRadiance+=image*sheet'));
   assert.equal(floor.uniforms.uLitLobby,court.online);
   // Independently reflect the ACTUAL source into the actual normal-chase
   // eye: lowering the sign brings its true mirror inside the modeled slab.
@@ -435,8 +435,11 @@ const retry=session.slice(session.indexOf('function handleRetryZombieDefense()')
 const clearOrdnance=session.slice(session.indexOf('function clearEncounterOrdnance()'),session.indexOf('function handleRetryZombieDefense()'));
 for(const operation of ['worldSessionRef.current += 1','napalmPayloadsRef.current.clear()',
   'eaglePayloadsRef.current.clear()','projectile.active = false'])assert.ok(clearOrdnance.includes(operation),operation);
-for(const operation of ['clearEncounterOrdnance()','fieldRadio.stop()',
-  'fieldRadio.beginBonusRound()','zombieAmbience.playIntro()','setDefenseAttempt'])assert.ok(retry.includes(operation),operation);
+for(const operation of ['horde.retry()','clearEncounterOrdnance()','fieldRadio.stop()',
+  'fieldRadio.beginBonusRound()','setDefenseAttempt'])assert.ok(retry.includes(operation),operation);
+// The new attempt starts its intro when the warning is ready for presentation.
+assert.ok(!retry.includes('zombieAmbience.playIntro()'),'Retry must wait for the warning before playing audio');
+assert.match(session,/if\s*\(defenseReady\s*&&\s*horde\.phase\s*===\s*'warning'\)\s*\{\s*zombieAmbience\.start\(\);\s*zombieAmbience\.playIntro\(\);/);
 const module=await readFile(new URL('../src/lib/embassyDefense.ts',import.meta.url),'utf8');
 assert.doesNotMatch(module,/tauri|moveToTrash|commands\./,'Archive AI never receives a filesystem API');
 console.log(`Embassy defense checks passed: pure proxy damage/targeting, terrain clearance, file-write guards, finite masonry (${triangles} shared triangles).`);

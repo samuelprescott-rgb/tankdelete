@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { EMBASSY_ARCHIVE_SLOTS } from '../../lib/embassyDefense';
-import { FACADE_LAMPS } from './embassyFacadeLamps';
+import { FACADE_LAMPS, RECORDS_WINDOW } from './embassyFacadeLamps';
+
+import { ANNEX_DOORS } from './annexDoors';
 
 type ArchiveId = typeof EMBASSY_ARCHIVE_SLOTS[number]['id'];
 
@@ -69,50 +71,38 @@ export function createGhostSignalArchive(id: ArchiveId) {
       rect(s<0?x+.176:x+.005,.56,depth+.968,.047,1.86,s<0?'#c3a678':'#b49366');
     }
   }
-  if(id==='dispatch'){
-    // A sliver of lit corridor behind an ajar steel door. Every fitting
-    // below uses the leaf's hinge basis, including the wired-glass inset.
-    rect(-.67,.55,1.508,1.34,1.68,'#292e32','#62442e');
-    rect(.33,.56,1.512,.19,1.64,'#946841','#cd9557');
-    rect(.49,.56,1.516,.035,1.64,'#473c31');
-    basis=floor;
-    rect(-.72,-2.45,.547,1.44,.44,'#666b64','#444c49');
-    // Clear the broken mezzanine behind the door all the way to the latch.
-    basis=new THREE.Matrix4().makeRotationY(.31).setPosition(-.68,.55,2.34);
-    rect(0,0,.010,1.32,1.68,'#38484d','#293438');
-    rect(.085,.33,.016,.91,.38,'#2d383b','#414b4a');
-    rect(.10,.35,.018,.88,.34,'#394548','#303b3f');
-    for(const y of [.20,1.33])rect(-.012,y,.027,.045,.17,'#64675e');
-    rect(1.282,.015,.018,.033,1.64,'#67706a','#897653');
-    rect(.09,.08,.018,1.14,.23,'#596363','#404c50');
-    rect(.13,.86,.019,.56,.65,'#263337');
-    rect(.17,.90,.025,.48,.57,'#5a5949','#b28a58');
-    rect(.17,1.18,.030,.48,.035,'#3a4140');
-    rect(.39,.90,.031,.032,.57,'#3a4140');
-    rect(1.08,.65,.021,.085,.23,'#343d3a');
-    rect(.97,.78,.038,.17,.045,'#bfbdab');
-    basis=world;
-  }else{
+  if(main){
     rect(-.75,.38,z+.015,1.50,1.44,shadow);
     rect(-.65,.42,z+.018,1.30,1.31,'#875c40');
-    for(const x of [-.60,.035]) {
-      if(main){
-        rect(x,.47,z+.021,.565,.91,'#ad7950');
-        rect(x,.83,z+.023,.565,.55,'#edb868');
-        rect(x+.022,1.32,z+.025,.52,.055,amber);
-      }else{
-        // Not two enormous luminous rectangles stuck on the street facade.
-        // Dark wet door leaves with glazing above the kick-panel. Only a
-        // portion of the opened blind catches the practical behind the door.
-        rect(x,.47,z+.021,.565,.91,'#3a433e','#49514a');
-        rect(x+.047,.84,z+.023,.463,.48,'#5e6051','#a38c68');
-        for(let row=0;row<3;row++)rect(x+.046,.92+row*.107,z+.025,.466,.041,'#4b524c');
-        rect(x+.06,.53,z+.026,.441,.046,'#414a42','#6b6956');
-        rect(x+.067,1.321,z+.026,.424,.032,'#918165','#a49777');
-      }
+    for(const x of [-.60,.035]){
+      rect(x,.47,z+.021,.565,.91,'#ad7950');
+      rect(x,.83,z+.023,.565,.55,'#edb868');
+      rect(x+.022,1.32,z+.025,.52,.055,amber);
     }
-    for(let i=0;i<4;i++) rect(-.62+i*.321,1.51,z+.027,.279,.143,main?(i===1?lit:amber):i===2?'#b69c75':'#878471');
+    for(let i=0;i<4;i++)rect(-.62+i*.321,1.51,z+.027,.279,.143,i===1?lit:amber);
     rect(-.66,.39,z+.028,1.32,.047,lit);
+  }else{
+    const door=ANNEX_DOORS[id];
+    if(id==='dispatch'){
+      // Warm corridor visible through the latch gap of the service door.
+      rect(.49,.55,1.508,.19,1.68,'#774e32','#a36d3e');
+    }else{
+      // Narrow fixed sidelight in the timber frame beside the records office.
+      rect(.345,1.40,door.z+.004,.26,.68,'#393c35','#65583e');
+      rect(.36,1.70,door.z+.008,.23,.028,'#333732');
+    }
+    basis=new THREE.Matrix4().makeRotationY(door.angle).setPosition(door.x,door.y,door.z);
+    const records=id==='records', x=records?.14:.20, width=records?.68:.24;
+    // Soot-dark glazing beads, with just the sheltered top of the glass
+    // catching the room light. The opaque door below takes the scene light.
+    rect(x-.025,.94,.004,width+.05,.62,'#302f2b');
+    rect(x,.969,.008,width,.555,records?'#534d3e':'#4e544e',records?'#9a7751':'#887a5b');
+    rect(x,1.43,.012,width,.09,records?'#655943':'#666551',records?'#a98659':'#948462');
+    if(records){
+      rect(x+.32,.97,.014,.035,.554,'#443c32');
+      rect(x,1.24,.014,width,.030,'#514635');
+    }
+    basis=world;
   }
   if(main){
     // Actual rooms behind the retained deep fins, not lit rectangles
@@ -176,8 +166,8 @@ export function createGhostSignalArchive(id: ArchiveId) {
       rect(x,y,z+.031,w,h,'#67503c');
     }
   }else if(id==='records'){
-    const a=.90,glass=depth+.052;
-    rect(a,1.64,glass,1.54,.74,'#89533e','#bd8062');
+    const a=RECORDS_WINDOW.x-RECORDS_WINDOW.width/2,glass=RECORDS_WINDOW.z;
+    rect(a,RECORDS_WINDOW.y-RECORDS_WINDOW.height/2,glass,RECORDS_WINDOW.width,RECORDS_WINDOW.height,'#89533e','#bd8062');
     rect(a+.032,1.76,glass+.006,1.46,.53,'#cd8157','#f3b57a');
     for(let i=0;i<5;i++)rect(a+.35+i*.19,1.72+Math.max(0,i-2)*.08,glass+.015,
       .107,.39-Math.max(0,i-2)*.10,'#725245');

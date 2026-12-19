@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {eclipseReflectionGLSL} from './hordeEclipse';
-import {WET_CREST_GLSL} from './wetCourtFracture';
+import {WET_SURFACE_GLSL} from './wetCourtFracture';
 
 /** Rain is scenery in world space. The box wraps outside the view, not on
  * the screen; walls, awnings and the tank can actually hide the drops. */
@@ -123,7 +123,7 @@ function createRain() {
     vertexShader:`attribute vec2 pondCoord,pondKey; varying vec2 uvP,key,world;
       void main(){uvP=pondCoord;key=pondKey;world=position.xz;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`,
     fragmentShader:`uniform float elapsed;varying vec2 uvP,key,world;
-      ${WET_CREST_GLSL}
+      ${WET_SURFACE_GLSL}
       ${eclipseReflectionGLSL}
       float hash(vec2 p){return fract(sin(dot(p,vec2(91.3,43.7)))*1564.53);}
       void main(){
@@ -135,14 +135,15 @@ function createRain() {
         float phase=fract(elapsed*(.52+n*.24)+n*31.);
         float r=max(abs(delta.x),abs(delta.y))+.42*min(abs(delta.x),abs(delta.y));
         float ring=step(abs(r-(.055+.33*phase)),.06)*step(phase,.52)*step(.52,n);
-        float wetLip=(1.-smoothstep(.55,.88,shore))*(.79+.21*hash(floor(px*3.7)));
-        float mirror=key.y*max(0.,1.-abs(q.x+.16*sin(q.y*12.+key.x*5.))*1.85)
-          *waterCrest(world,key.x+13.)*wetLip*(.72+.28*sin(elapsed*1.3+q.y*8.));
+        float wetLip=1.-smoothstep(.35,.88,shore);
+        float grain=wetSurfaceGrain(world);
+        vec2 offset=uvP*vec2(1.65,.73);
+        float mirror=key.y*exp(-dot(offset,offset)*1.5)*(.64+.12*grain)*wetLip;
         vec3 ink=mix(vec3(.026,.061,.074),vec3(.37,.215,.085),mirror);
         vec3 eyeRay=normalize(vec3(world.x,.042,world.y)-cameraPosition);
-        vec3 reflected=reflect(eyeRay,normalize(vec3(.035*(n-.5),1.,.045*(ring-.3))));
-        ink+=wetEclipse(reflected,waterCrest(world,key.x+13.))*wetLip*(1.-mirror);
-        gl_FragColor=vec4(mix(ink,vec3(.16,.25,.26),ring*.64),.69*(.46+.54*wetLip));
+        vec3 reflected=reflect(eyeRay,normalize(vec3(.021*(grain-.5),1.,.018*(ring-.3))));
+        ink+=wetEclipse(reflected,.40+.13*grain)*wetLip*(1.-mirror);
+        gl_FragColor=vec4(mix(ink,vec3(.16,.25,.26),ring*.28),.48*wetLip);
         #include <colorspace_fragment>
       }`,
   });

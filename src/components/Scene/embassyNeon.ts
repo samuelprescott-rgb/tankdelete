@@ -22,6 +22,45 @@ const SCRIPT: Record<string, readonly (readonly Point[])[]> = {
   Y: [[[0,1],[.48,.54],[1,1]],[[.48,.54],[.48,0]]],
 };
 
+// Both the raised tubes and their wet reflection use the signwriter's layout.
+const letters = (() => {
+  const runWidth=(c:string)=>c===' '?.36:c==='M'?.79:c==='E'?.55:.598;
+  const spacing=.204,word=CHANCERY_NEON.text;
+  const width=[...word].reduce((sum,c)=>sum+runWidth(c),0)+(word.length-1)*spacing;
+  let left=-width*.5;
+  const result:{letter:string;left:number;gw:number}[]=[];
+  for(const letter of word){
+    const gw=runWidth(letter);
+    if(letter!==' ')result.push({letter,left,gw});
+    left+=gw+spacing;
+  }
+  return result;
+})();
+
+export function createNeonReflectionMask(){
+  const width=160,height=32,data=new Uint8Array(width*height);
+  const xScale=width/RACEWAY.width,yScale=height/RACEWAY.height;
+  for(const {letter,left,gw} of letters)for(const path of SCRIPT[letter]){
+    for(let i=1;i<path.length;i++){
+      const xy=(p:Point)=>[(left+p[0]*gw)*xScale+width/2,(-.451+p[1]*.903)*yScale+height/2];
+      const [x,y]=xy(path[i-1]),[endX,endY]=xy(path[i]);
+      const dx=endX-x,dy=endY-y,lengthSq=dx*dx+dy*dy;
+      for(let v=Math.max(0,Math.floor(Math.min(y,endY)-3));v<=Math.min(height-1,Math.ceil(Math.max(y,endY)+3));v++){
+        for(let u=Math.max(0,Math.floor(Math.min(x,endX)-3));u<=Math.min(width-1,Math.ceil(Math.max(x,endX)+3));u++){
+          const ox=u+.5-x,oy=v+.5-y,t=THREE.MathUtils.clamp((ox*dx+oy*dy)/lengthSq,0,1);
+          const distance=Math.hypot(ox-t*dx,oy-t*dy);
+          const glow=Math.exp(-.45*distance*distance);
+          data[v*width+u]=Math.max(data[v*width+u],Math.round(255*glow));
+        }
+      }
+    }
+  }
+  const mask=new THREE.DataTexture(data,width,height,THREE.RedFormat);
+  mask.generateMipmaps=true;
+  mask.minFilter=THREE.LinearMipmapLinearFilter;mask.magFilter=THREE.LinearFilter;mask.needsUpdate=true;
+  return mask;
+}
+
 export function createEmbassyNeon() {
   const xyz:number[]=[], rgb:number[]=[], ix:number[]=[], color=new THREE.Color();
   const point=(x:number,y:number,z:number,hex:string,level=1)=>{
@@ -87,16 +126,11 @@ export function createEmbassyNeon() {
       }
     }
   };
-  const runWidth=(c:string)=>c===' '?.36:c==='M'?.79:c==='E'?.55:.598;
-  const spacing=.204,word=CHANCERY_NEON.text;
-  const width=[...word].reduce((sum,c)=>sum+runWidth(c),0)+(word.length-1)*spacing;
-  let left=-width*.5;
   const glyphs:{letter:string;first:number;end:number}[]=[];
-  for(const c of word){
-    const gw=runWidth(c),first=xyz.length/3;
-    for(const path of SCRIPT[c]??[])line(left,-.451,.009,path,gw,.903);
-    if(c!==' ')glyphs.push({letter:c,first,end:xyz.length/3});
-    left+=gw+spacing;
+  for(const {letter,left,gw} of letters){
+    const first=xyz.length/3;
+    for(const path of SCRIPT[letter])line(left,-.451,.009,path,gw,.903);
+    glyphs.push({letter,first,end:xyz.length/3});
   }
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));

@@ -2,6 +2,9 @@ import type { EMBASSY_ARCHIVE_SLOTS } from '../../lib/embassyDefense';
 
 type ArchiveId = typeof EMBASSY_ARCHIVE_SLOTS[number]['id'];
 
+// Street-facing lit pane on the ground floor of Records, in building space.
+export const RECORDS_WINDOW = {x:1.67,y:2.01,z:2.152,width:1.54,height:.74};
+
 // Local coordinates at the diffuser. The steelwork, luminous glass and
 // masonry wash share the same socket when an archive changes state.
 export const FACADE_LAMPS = {

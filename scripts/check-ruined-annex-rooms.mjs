@@ -9,7 +9,7 @@ import React from 'react';
 import {act,context,extend,reconciler} from '@react-three/fiber';
 import * as T from 'three';
 const root=fileURLToPath(new URL('..',import.meta.url)).replace(/\/$/,''),entry=root+'/virtual-annex.mjs';
-const files=['components/Scene/EmbassyDefense','components/Scene/ruinedAnnex','components/Scene/annexStreetMasonry','lib/embassyDefense'];
+const files=['components/Scene/EmbassyDefense','components/Scene/ruinedAnnex','components/Scene/annexStreetMasonry','components/Scene/annexDoors','lib/embassyDefense'];
 const built=await build({root,configFile:false,logLevel:'silent',publicDir:false,esbuild:{jsx:'automatic'},plugins:[{
   name:'annex-rooms',resolveId:p=>p===entry?p:null,load:p=>p===entry?files.map(f=>'export * from "./src/'+f+'"').join(';'):null}],build:{ssr:entry,write:false}});
 const source=built.output.find(f=>f.isEntry).code.replace(/from "([^"]+)"/g,(_,id)=>'from '+JSON.stringify(import.meta.resolve(id)));
@@ -37,14 +37,15 @@ for(const a of G.EMBASSY_ARCHIVE_SLOTS.slice(1)){
     if(!first)punched++;if(localZ>-.53)recess++;if(localZ< -1.50)front++;
     if(first?.object===paint&&localZ<-.55)litCard++;}
   assert.ok(recess>front*.55&&punched>17&&litCard===0,id+' failed deep, actually open rear bays: '+[recess,front,punched,litCard]);
-  if(id==='dispatch'){
-    // The old floor tongue crossed the door at waist height. Probe across
-    // the leaf at the slab elevation so the handle area cannot be cut in two.
-    for(const x of [-.46,-.13,.18,.42]){
-      const origin=v([x,1.53,2.70]).add(wall.parent.position);
-      const first=new T.Raycaster(origin,v([0,0,-1]),0,1.3).intersectObjects([wall,signal])[0];
-      assert.equal(first?.object,signal,'Dispatch slab hides the door at x='+x);
-    }
+  // At the height of the broken mezzanine the first surface must be the
+  // closed office door or the angled service leaf, including its inset glass.
+  const door=G.ANNEX_DOORS[id];
+  for(const t of [.12,.32,.68,.91]){
+    const along=t*door.width,x=door.x+along*Math.cos(door.angle);
+    const origin=v([x,1.53,2.70]).add(wall.parent.position);
+    const first=new T.Raycaster(origin,v([0,0,-1]),0,1.3).intersectObjects([wall,signal])[0];
+    const expected=a.position[2]+door.z-along*Math.sin(door.angle);
+    assert.ok(first&&Math.abs(first.point.z-expected)<.025,id+' door obscured or detached at x='+x);
   }
   // Actual surviving plaster pier shields the warm reflection on BOTH sides;
   // it reads from inside, never as a disconnected luminous rectangle behind.

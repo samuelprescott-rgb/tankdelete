@@ -121,12 +121,6 @@ export function createAnnexFirelight(){
       const [x,y,z]=UPPER_BURN[wing];
       pockets.push({id:'dispatch-upper',position:[ox+side*x,y,oz+z],size:ANNEX_FIRE_SCALE[wing][1]});
     }
-    // Fragments on the court nearest each hot room, left and right of the
-    // intact central entry. Broken facets rather than continuous orange paths.
-    for(let j=0;j<8;j++){
-      const x=1.48+.32*Math.sin(j*2.34),z=2.71+j*.233+.06*Math.cos(j*1.92),w=.52+.20*Math.sin(j*2.13),y=.061;
-      tri([x-w,y,z],[x+w,y,z+.028],[x+.11,y,z+.085],['#645950',j%3?'#a98155':'#b38551','#716455']);
-    }
   }
   const interiorGeometry=new T.BufferGeometry();
   interiorGeometry.setAttribute('position',new T.Float32BufferAttribute(pos,3));

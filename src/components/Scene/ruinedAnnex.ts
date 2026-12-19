@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {writeAnnexStreetMasonry} from './annexStreetMasonry';
-type Mason = (x:number,y:number,z:number,w:number,h:number,d:number,ink:string,tilt?:number)=>void;
+import {ANNEX_DOORS} from './annexDoors';
+type Mason = (x:number,y:number,z:number,w:number,h:number,d:number,ink:string,tilt?:number,faces?:readonly number[],yaw?:number)=>void;
 type Pt=[number,number,number];
 // Two different failures. Records kept the high end of its tiled reading
 // room. Dispatch lost the seaward corner and its roof fell INTO the room.
@@ -430,16 +431,29 @@ export function drawRuinedAnnex(id:'records'|'dispatch',live:boolean,brick:Mason
     part(-1.81,.82,-1.31,.13,1.17,.15,face,-.39);
   }
   if(live){
-    part(0,.44,2.44,2.41,.20,1.02,face);
-    // Dispatch has a deep service entrance behind its porch. The door is
-    // hung from the left jamb and swings in over the threshold.
-    if(records)part(0,1.13,2.06,1.35,1.46,.14,core);
-    else {
-      part(0,1.39,1.45,1.58,1.72,.11,'#232b2c');
-      for(const x of [-.75,.75])part(x,1.40,1.89,.14,1.72,.82,core);
+    const door=ANNEX_DOORS[id], mid=door.y+door.height/2;
+    brick(0,.44,2.44,2.41,.20,1.02,face,0,[0,1,2,4]);
+    brick(0,2.34,2.45,2.31,.15,1.02,chalk,0,[0,1,2,3,4]);
+    for(const x of [-1,1])brick(x,mid,2.85,.15,door.height,.16,face,0,[0,1,4,5]);
+    // Deep plaster returns end at the frame. Their cut ends and inner faces
+    // are visible under the canopy from opposite sides of the street.
+    for(const x of [-.75,.75])brick(x,mid,1.89,.14,door.height,.82,core,0,[0,1,4]);
+    if(!records)brick(0,mid,1.45,1.50,door.height,.11,'#302e28',0,[4,5]);
+    const leafPart=(x:number,y:number,z:number,w:number,h:number,d:number,ink:string,faces:readonly number[])=>{
+      const c=Math.cos(door.angle),s=Math.sin(door.angle);
+      brick(door.x+c*x+s*z,door.y+y,door.z-s*x+c*z,w,h,d,ink,0,faces,door.angle);
+    };
+    leafPart(door.width/2,door.height/2,-.038,door.width,door.height,.076,
+      records?'#887258':'#60706e',[0,1,4,5]);
+    if(records){
+      brick(.48,mid,door.z-.05,.40,door.height,.10,'#665d4e',0,[4,5]);
+      leafPart(.48,.44,.009,.69,.52,.025,'#685540',[2,4]);
+    }else{
+      leafPart(.61,.20,.008,1.07,.26,.024,'#586461',[2,4]);
     }
-    part(0,records?1.96:2.32,2.45,2.31,.14,1.02,chalk);
-    for(const x of [-1.0,1.0])part(x,records?1.16:1.40,2.85,.15,records?1.48:1.72,.16,face);
-    if(records)part(1.65,2.52,2.39,1.46,.14,.70,'#907565');
+    // A projecting lever catches light along its top when the rest of the
+    // leaf sits in shade. The jamb and leaf cast their own contact shadows.
+    leafPart(door.width-.15,.78,.050,.15,.033,.10,records?'#b2986f':'#a8a89a',[0,1,2,4]);
+    if(records)brick(1.65,2.52,2.39,1.46,.14,.70,'#907565',0,[0,1,2,3,4]);
   }
 }
